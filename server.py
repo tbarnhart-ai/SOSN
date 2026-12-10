@@ -257,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
     attempts.pop(ip,None);c,cookie=issue(t,'admin',v.get('remember') is True);return self.reply(200,{'admin':True,'csrf':c},cookie)
    if not t or not hmac.compare_digest(c,self.headers.get('X-CSRF-Token','')):return self.reply(403,{})
    u=role(t)
-   if self.path in ('/api/post','/api/profile','/api/follow','/api/likepost','/api/fansave') and u!='admin':
+   if self.path in ('/api/profile',) and u!='admin':
     with db() as conn:
      if not approved98(conn,u):return self.reply(403,{'error':'Verified player account required'})
    if self.path in ('/api/claim98','/api/edit98','/api/review98'):
