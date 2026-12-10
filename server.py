@@ -15,7 +15,7 @@ PRODUCTION=PUBLIC_ORIGIN.startswith('https://')
 DB=Path(os.environ.get('SOSN_DB',str(ROOT/'private.sqlite3')))
 DB.parent.mkdir(parents=True,exist_ok=True)
 if os.environ.get('RAILWAY_ENVIRONMENT') and (not PRODUCTION or not os.environ.get('SOSN_DB')): raise RuntimeError('Set HTTPS SOSN_ORIGIN and persistent SOSN_DB')
-lock=threading.RLock(); sessions={}; attempts={}
+lock=threading.RLock(); attempts={}
 def db(): return sqlite3.connect(DB)
 with db() as c:
  c.execute('create table if not exists account (username text primary key, salt text, digest text)');c.execute('create table if not exists state (key text primary key, value text)')
@@ -38,7 +38,24 @@ with db() as c:
  c.execute('create table if not exists follows (username text, target text, primary key(username,target))')
 with db() as c:
  if 'gif' not in [r[1] for r in c.execute('pragma table_info(posts)')]:c.execute("alter table posts add column gif text not null default ''")
-roles={}
+with db() as c:
+ c.execute('create table if not exists auth_sessions (token_hash text primary key, csrf text not null, role text not null, expires real not null)')
+ c.execute('create index if not exists auth_sessions_expiry on auth_sessions(expires)')
+def token_hash(t): return hashlib.sha256(t.encode()).hexdigest()
+def session_row(t):
+ if not t or len(t)>128:return None
+ with db() as c:return c.execute('select csrf,role,expires from auth_sessions where token_hash=? and expires>?',(token_hash(t),time.time())).fetchone()
+def role(t):
+ row=session_row(t);return row[1] if row else None
+def revoke(t):
+ if t:
+  with db() as c:c.execute('delete from auth_sessions where token_hash=?',(token_hash(t),))
+def issue(t,u,remember):
+ revoke(t);t=secrets.token_urlsafe(32);csrf=secrets.token_urlsafe(32)
+ ttl=(7 if u=='admin' else 30)*86400 if remember else 28800
+ with db() as c:c.execute('insert into auth_sessions values (?,?,?,?)',(token_hash(t),csrf,u,time.time()+ttl))
+ cookie=f'sosn_session={t}; HttpOnly; SameSite=Strict; Path=/' + (f'; Max-Age={ttl}' if remember else '')
+ return csrf,cookie
 def verified_gif(gid):
  if not isinstance(gid,str) or not re.fullmatch(r'[A-Za-z0-9]{1,80}',gid):return ''
  key=os.environ.get('SOSN_GIPHY_KEY','')
@@ -78,8 +95,8 @@ def valid(k,v):
 class Handler(BaseHTTPRequestHandler):
  def session(self):
   try:
-   c=SimpleCookie(self.headers.get('Cookie',''));t=c['sosn_session'].value;v=sessions.get(t)
-   if v and v[1]>time.time():return t,v[0]
+   c=SimpleCookie(self.headers.get('Cookie',''));t=c['sosn_session'].value;v=session_row(t)
+   if v:return t,v[0]
   except (KeyError,ValueError):pass
   return '', ''
  def reply(self,status,data,cookie=None,html=False):
@@ -88,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
   self.end_headers();self.wfile.write(b)
  def do_GET(self):
   from urllib.parse import urlsplit,parse_qs
-  url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=roles.get(t)
+  url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=role(t)
   if url.path=='/api/gifconfig':return self.reply(200,{'key':os.environ.get('SOSN_GIPHY_KEY','')}) if u and u!='admin' else self.reply(403,{})
   if url.path in ('/api/posts','/api/users','/api/profile'):
    if not u:return self.reply(403,{})
@@ -113,14 +130,14 @@ class Handler(BaseHTTPRequestHandler):
   if self.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
   if self.path=='/':return self.reply(200,(ROOT/'index.html').read_bytes(),html=True)
   if self.path=='/api/state':
-   t,c=self.session();return self.reply(200,{'state':state(),'admin':roles.get(t)=='admin','fan':roles.get(t) if roles.get(t) not in (None,'admin') else '', 'csrf':c})
+   t,c=self.session();return self.reply(200,{'state':state(),'admin':role(t)=='admin','fan':role(t) if role(t) not in (None,'admin') else '', 'csrf':c})
   if self.path=='/api/analytics':
    t,c=self.session()
-   if roles.get(t)!='admin':return self.reply(403,{})
+   if role(t)!='admin':return self.reply(403,{})
    with db() as conn: rows=conn.execute('select day,page,count from visits order by day desc,count desc limit 500').fetchall(); total=conn.execute('select coalesce(sum(count),0) from visits').fetchone()[0]; fans=conn.execute('select count(*) from fans').fetchone()[0]
    return self.reply(200,{'rows':rows,'total':total,'fans':fans})
   if self.path=='/api/fanstate':
-   t,c=self.session();u=roles.get(t)
+   t,c=self.session();u=role(t)
    if not u or u=='admin':return self.reply(403,{})
    with db() as conn: data={k:json.loads(v) for k,v in conn.execute('select key,value from fanstate where username=?',(u,))}
    return self.reply(200,data)
@@ -135,8 +152,7 @@ class Handler(BaseHTTPRequestHandler):
   except Exception:return self.reply(400,{})
   with lock:
    now=time.time()
-   for token,entry in list(sessions.items()):
-    if entry[1]<=now: sessions.pop(token,None);roles.pop(token,None)
+   with db() as conn:conn.execute("delete from auth_sessions where expires<=?",(now,))
    for key,values in list(attempts.items()):
     if not values or values[-1]<now-300: attempts.pop(key,None)
    t,c=self.session()
@@ -160,18 +176,18 @@ class Handler(BaseHTTPRequestHandler):
       if row:return self.reply(409,{})
       salt=secrets.token_hex(16);conn.execute('insert into fans values (?,?,?)',(u,salt,digest(p,salt)))
      elif not row or not hmac.compare_digest(digest(p,row[0]),row[1]):return self.reply(401,{})
-    sessions.pop(t,None);roles.pop(t,None);t=secrets.token_urlsafe(32);c=secrets.token_urlsafe(32);sessions[t]=(c,now+28800);roles[t]=u
-    return self.reply(200,{'fan':u,'csrf':c},f'sosn_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
+    c,cookie=issue(t,u,v.get('remember') is True)
+    return self.reply(200,{'fan':u,'csrf':c},cookie)
    if self.path=='/api/login':
     ip=self.client_address[0];now=time.time();a=[x for x in attempts.get(ip,[]) if now-x<300];attempts[ip]=a
     if len(a)>=5:return self.reply(429,{})
     a.append(now);p=v.get('password');u=v.get('username')
     if not isinstance(p,str) or len(p)>1024 or u!=account[0] or not hmac.compare_digest(digest(p,account[1]),account[2]):return self.reply(401,{})
-    attempts.pop(ip,None);sessions.pop(t,None);t=secrets.token_urlsafe(32);c=secrets.token_urlsafe(32);sessions[t]=(c,now+3600*8);roles[t]='admin';return self.reply(200,{'admin':True,'csrf':c},f'sosn_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
+    attempts.pop(ip,None);c,cookie=issue(t,'admin',v.get('remember') is True);return self.reply(200,{'admin':True,'csrf':c},cookie)
    if not t or not hmac.compare_digest(c,self.headers.get('X-CSRF-Token','')):return self.reply(403,{})
-   if self.path=='/api/logout':sessions.pop(t,None);roles.pop(t,None);return self.reply(200,{},'sosn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+   if self.path=='/api/logout':revoke(t);return self.reply(200,{},'sosn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
    if self.path in ('/api/post','/api/deletepost','/api/likepost','/api/follow'):
-    u=roles.get(t)
+    u=role(t)
     if not u:return self.reply(403,{})
     with db() as conn:
      if self.path=='/api/follow':
@@ -203,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
       else:conn.execute('insert into likes values (?,?)',(key,u))
      return self.reply(200,{})
    if self.path=='/api/profile':
-    u=roles.get(t); team=v.get('team'); avatar=v.get('avatar'); bio=v.get('bio')
+    u=role(t); team=v.get('team'); avatar=v.get('avatar'); bio=v.get('bio')
     if not u or u=='admin':return self.reply(403,{})
     if team not in ['']+[str(i) for i in range(10)] or not isinstance(bio,str) or len(bio)>180 or not isinstance(avatar,str) or len(avatar)>45000:return self.reply(400,{})
     banner=v.get('banner',''); color=v.get('color','#f2ca78'); bannerColor=v.get('bannerColor','#304159')
@@ -220,12 +236,12 @@ class Handler(BaseHTTPRequestHandler):
     with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,'publicprofile',json.dumps({'team':team,'avatar':v.get('avatar'),'bio':bio,'banner':banner,'color':color,'bannerColor':bannerColor})))
     return self.reply(200,{})
    if self.path=='/api/fansave':
-    u=roles.get(t);k=v.get('key');x=v.get('value')
+    u=role(t);k=v.get('key');x=v.get('value')
     if not u or u=='admin' or k!='favorites' or not isinstance(x,list) or len(x)>10 or any(type(i)!=int or not 0<=i<10 for i in x):return self.reply(400,{})
     with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,k,json.dumps(x)))
     return self.reply(200,{})
    if self.path=='/api/adminpick':
-    if roles.get(t)!='admin':return self.reply(403,{})
+    if role(t)!='admin':return self.reply(403,{})
     key=v.get('key');winner=v.get('winner')
     if not isinstance(key,str) or len(key)>250 or not isinstance(winner,str):return self.reply(400,{})
     parts=key.split('|')
@@ -246,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
      conn.execute('insert or replace into state values (?,?)',('adminPicks74',json.dumps(picks)))
     return self.reply(200,{'state':state()})
    if self.path=='/api/publish':
-    if roles.get(t)!='admin':return self.reply(403,{})
+    if role(t)!='admin':return self.reply(403,{})
     k=v.get('key');x=v.get('value')
     if not valid(k,x):return self.reply(400,{})
     with db() as conn:conn.execute('insert or replace into state values (?,?)',(k,json.dumps(x)))
