@@ -33,6 +33,18 @@ roles={}
 def state():
  with db() as c:return {k:json.loads(v) for k,v in c.execute('select key,value from state')}
 def valid(k,v):
+ if k=='scoring63':
+  counts=[11, 13, 14, 14, 10, 12, 9, 11, 14, 12]
+  if not isinstance(v,list) or len(v)!=5:return False
+  seen=set()
+  for row in v:
+   if not isinstance(row,dict) or set(row)!={'player','ppg'}:return False
+   player=row['player'];ppg=row['ppg']
+   if not isinstance(player,str) or not __import__('re').fullmatch(r'[0-9]:[0-9]{1,2}',player):return False
+   i,j=map(int,player.split(':'))
+   if j>=counts[i] or (i,j) in seen or type(ppg) not in (int,float) or not 0<=ppg<=150:return False
+   seen.add((i,j))
+  return True
  if k=='scores37':return isinstance(v,dict) and len(v)<=500 and all(isinstance(a,str) and len(a)<=250 and isinstance(b,list) and len(b)==2 and all(type(n)==int and 0<=n<=300 for n in b) and b[0]!=b[1] for a,b in v.items())
  if k=='playerRanks37':return isinstance(v,list) and len(v)==10 and all(isinstance(x,str) and __import__('re').fullmatch(r'[0-9]:[0-9]{1,2}',x) for x in v) and len(set(v))==10
  if k=='editorial32':return isinstance(v,dict) and set(v)=={'stats','playerNote','ranks','week','player','game','note'} and isinstance(v['ranks'],list) and all(type(x)==int for x in v['ranks']) and sorted(v['ranks'])==list(range(10)) and all(isinstance(v[x],str) and len(v[x])<=2000 for x in ('playerNote','week','player','game','note')) and isinstance(v['stats'],dict) and all(k in ('pts','reb','ast','stl','blk','fg','three','ft','gp') and type(n) in (int,float) and 0<=n<=1000 for k,n in v['stats'].items())

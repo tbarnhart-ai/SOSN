@@ -6,6 +6,8 @@ from server import Handler, PRODUCTION
 class Request(Handler):
  def __init__(self,environ,start):
   self.path=environ.get('PATH_INFO','');self.start=start
+  query=environ.get('QUERY_STRING','')
+  if query:self.path+='?'+query
   self.headers=Message()
   for k,v in environ.items():
    if k.startswith('HTTP_'): self.headers[k[5:].replace('_','-')]=v
