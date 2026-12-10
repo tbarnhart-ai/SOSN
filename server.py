@@ -44,6 +44,13 @@ with db() as c:
  c.execute('create index if not exists auth_sessions_expiry on auth_sessions(expires)')
 with db() as c:
  c.execute("create table if not exists mini81 (username text primary key, wins integer not null, losses integer not null, last real not null)")
+PLAYER_IDS98=set(['0:0', '0:1', '0:2', '0:3', '0:4', '0:5', '0:6', '0:7', '0:8', '0:9', '0:10', '1:0', '1:1', '1:2', '1:3', '1:4', '1:5', '1:6', '1:7', '1:8', '1:9', '1:10', '1:11', '1:12', '2:0', '2:1', '2:2', '2:3', '2:4', '2:5', '2:6', '2:7', '2:8', '2:9', '2:10', '2:11', '2:12', '2:13', '3:0', '3:1', '3:2', '3:3', '3:4', '3:5', '3:6', '3:7', '3:8', '3:9', '3:10', '3:11', '3:12', '3:13', '4:0', '4:1', '4:2', '4:3', '4:4', '4:5', '4:6', '4:7', '4:8', '4:9', '5:0', '5:1', '5:2', '5:3', '5:4', '5:5', '5:6', '5:7', '5:8', '5:9', '5:10', '5:11', '6:0', '6:1', '6:2', '6:3', '6:4', '6:5', '6:6', '6:7', '6:8', '7:0', '7:1', '7:2', '7:3', '7:4', '7:5', '7:6', '7:7', '7:8', '7:9', '7:10', '8:0', '8:1', '8:2', '8:3', '8:4', '8:5', '8:6', '8:7', '8:8', '8:9', '8:10', '8:11', '8:12', '8:13', '9:0', '9:1', '9:2', '9:3', '9:4', '9:5', '9:6', '9:7', '9:8', '9:9', '9:10', '9:11'])
+with db() as c:
+ c.execute("create table if not exists claims98 (player text primary key, username text unique not null, status text not null)")
+ c.execute("create table if not exists player98 (player text primary key, value text not null)")
+ c.execute("create table if not exists review98 (player text primary key, value text not null)")
+def approved98(c,u):
+ return bool(c.execute("select 1 from claims98 where username=? and status='approved'",(u,)).fetchone())
 def mini_board():
  with db() as c:return [{"name":r[0],"wins":r[1],"losses":r[2]} for r in c.execute("select username,wins,losses from mini81 where wins+losses>=10 order by 1.0*wins/(wins+losses) desc,wins desc,username limit 3")]
 def token_hash(t): return hashlib.sha256(t.encode()).hexdigest()
@@ -111,6 +118,16 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   from urllib.parse import urlsplit,parse_qs
   url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=role(t)
+  if url.path=='/api/player98':
+   player=q.get('id',[''])[0]
+   if player not in PLAYER_IDS98:return self.reply(400,{})
+   with db() as conn:
+    row=conn.execute('select value from player98 where player=?',(player,)).fetchone()
+    claim=conn.execute('select username,status from claims98 where player=?',(player,)).fetchone()
+    return self.reply(200,{'profile':json.loads(row[0]) if row else {},'claimed':bool(claim),'mine':claim[1] if claim and claim[0]==u else '', 'verified':bool(claim and claim[1]=='approved')})
+  if url.path=='/api/claims98':
+   if u!='admin':return self.reply(403,{})
+   with db() as conn:return self.reply(200,{'claims':list(conn.execute('select player,username,status from claims98')),'reviews':[(p,json.loads(v)) for p,v in conn.execute('select player,value from review98')]})
   if url.path=='/api/fanvotes96':
    votes={}
    with db() as conn:
@@ -199,6 +216,37 @@ class Handler(BaseHTTPRequestHandler):
     if not isinstance(p,str) or len(p)>1024 or u!=account[0] or not hmac.compare_digest(digest(p,account[1]),account[2]):return self.reply(401,{})
     attempts.pop(ip,None);c,cookie=issue(t,'admin',v.get('remember') is True);return self.reply(200,{'admin':True,'csrf':c},cookie)
    if not t or not hmac.compare_digest(c,self.headers.get('X-CSRF-Token','')):return self.reply(403,{})
+   u=role(t)
+   if self.path in ('/api/post','/api/profile','/api/follow','/api/likepost','/api/fansave') and u!='admin':
+    with db() as conn:
+     if not approved98(conn,u):return self.reply(403,{'error':'Verified player account required'})
+   if self.path in ('/api/claim98','/api/edit98','/api/review98'):
+    player=v.get('player')
+    if not isinstance(player,str) or player not in PLAYER_IDS98:return self.reply(400,{})
+    with db() as conn:
+     if self.path=='/api/claim98':
+      if not u or u=='admin':return self.reply(403,{})
+      try:conn.execute("insert into claims98 values (?,?,'pending')",(player,u))
+      except sqlite3.IntegrityError:return self.reply(409,{})
+     elif self.path=='/api/edit98':
+      if not conn.execute("select 1 from claims98 where player=? and username=? and status='approved'",(player,u)).fetchone():return self.reply(403,{})
+      data={k:v.get(k,'') for k in ('bio','stats','photo')}
+      if any(not isinstance(x,str) for x in data.values()) or len(data['bio'])>500 or len(data['stats'])>500 or len(data['photo'])>65000:return self.reply(400,{})
+      if data['photo'] and not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+',data['photo']):return self.reply(400,{})
+      conn.execute('insert or replace into review98 values (?,?)',(player,json.dumps(data)))
+     else:
+      if u!='admin':return self.reply(403,{})
+      action=v.get('action')
+      if action=='approve':conn.execute("update claims98 set status='approved' where player=?",(player,))
+      elif action in ('deny','revoke'):
+       for table in ('claims98','player98','review98'):conn.execute('delete from '+table+' where player=?',(player,))
+      elif action=='publish':
+       row=conn.execute('select value from review98 where player=?',(player,)).fetchone()
+       if row and conn.execute("select 1 from claims98 where player=? and status='approved'",(player,)).fetchone():conn.execute('insert or replace into player98 values (?,?)',(player,row[0]))
+       conn.execute('delete from review98 where player=?',(player,))
+      elif action=='reject':conn.execute('delete from review98 where player=?',(player,))
+      else:return self.reply(400,{})
+    return self.reply(200,{})
    if self.path=='/api/miniplay':
     u=role(t);pick=v.get('pick')
     if not u or u=='admin' or type(pick)!=int or pick not in (0,1):return self.reply(400,{})
