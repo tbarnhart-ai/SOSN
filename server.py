@@ -134,6 +134,13 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   from urllib.parse import urlsplit,parse_qs
   url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=role(t)
+  if url.path=='/api/rosterheights111':
+   with db() as conn:
+    heights={}
+    for player,raw in conn.execute("select p.player,p.value from player98 p join claims98 c on p.player=c.player where c.status='approved'"):
+     height=json.loads(raw).get('height','')
+     if height:heights[player]=height
+   return self.reply(200,{'heights':heights})
   if url.path=='/api/player98':
    player=q.get('id',[''])[0]
    if player not in PLAYER_IDS98:return self.reply(400,{})
