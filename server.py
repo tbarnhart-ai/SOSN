@@ -33,7 +33,7 @@ roles={}
 def public_profile(conn,u,photo=True):
  row=conn.execute("select value from fanstate where username=? and key='publicprofile'",(u,)).fetchone()
  p=json.loads(row[0]) if row else {}
- return {'name':u,'team':p.get('team',''),'avatar':p.get('avatar','') if photo else '', 'bio':p.get('bio','')}
+ return {'name':u,'team':p.get('team',''),'avatar':p.get('avatar','') if photo else '', 'bio':p.get('bio',''),'banner':p.get('banner',''),'color':p.get('color','#f2ca78'),'bannerColor':p.get('bannerColor','#304159')}
 
 def state():
  with db() as c:return {k:json.loads(v) for k,v in c.execute('select key,value from state')}
@@ -182,14 +182,18 @@ class Handler(BaseHTTPRequestHandler):
     u=roles.get(t); team=v.get('team'); avatar=v.get('avatar'); bio=v.get('bio')
     if not u or u=='admin':return self.reply(403,{})
     if team not in ['']+[str(i) for i in range(10)] or not isinstance(bio,str) or len(bio)>180 or not isinstance(avatar,str) or len(avatar)>45000:return self.reply(400,{})
-    if avatar:
+    banner=v.get('banner',''); color=v.get('color','#f2ca78'); bannerColor=v.get('bannerColor','#304159')
+    import re
+    if not isinstance(banner,str) or len(banner)>45000 or any(not isinstance(c,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',c) for c in (color,bannerColor)):return self.reply(400,{})
+    for avatar in (avatar,banner):
+     if not avatar:continue
      import base64,re
      if not re.fullmatch(r'data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+',avatar):return self.reply(400,{})
      try:
       raw=base64.b64decode(avatar.split(',',1)[1],validate=True)
       if not (raw.startswith(b'\x89PNG\r\n\x1a\n') or raw.startswith(b'\xff\xd8\xff') or (raw.startswith(b'RIFF') and raw[8:12]==b'WEBP')):return self.reply(400,{})
      except ValueError:return self.reply(400,{})
-    with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,'publicprofile',json.dumps({'team':team,'avatar':avatar,'bio':bio})))
+    with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,'publicprofile',json.dumps({'team':team,'avatar':v.get('avatar'),'bio':bio,'banner':banner,'color':color,'bannerColor':bannerColor})))
     return self.reply(200,{})
    if self.path=='/api/fansave':
     u=roles.get(t);k=v.get('key');x=v.get('value')
