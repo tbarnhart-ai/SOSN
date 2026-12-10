@@ -14,6 +14,8 @@ from http.cookies import SimpleCookie
 ROOT=Path(__file__).resolve().parent
 PUBLIC_ORIGIN=os.environ.get('SOSN_ORIGIN','http://127.0.0.1:8765').rstrip('/')
 PRODUCTION=PUBLIC_ORIGIN.startswith('https://')
+ALLOWED_ORIGINS={PUBLIC_ORIGIN}|({'https://sosnsports.com','https://www.sosnsports.com'} if PRODUCTION else set())
+ALLOWED_ORIGINS.update(x.strip().rstrip('/') for x in os.environ.get('SOSN_EXTRA_ORIGINS','').split(',') if x.strip().startswith('https://'))
 DB=Path(os.environ.get('SOSN_DB',str(ROOT/'private.sqlite3')))
 DB.parent.mkdir(parents=True,exist_ok=True)
 if os.environ.get('RAILWAY_ENVIRONMENT') and (not PRODUCTION or not os.environ.get('SOSN_DB')): raise RuntimeError('Set HTTPS SOSN_ORIGIN and persistent SOSN_DB')
@@ -21,6 +23,7 @@ lock=threading.RLock(); attempts={}
 def db(): return sqlite3.connect(DB)
 FIXTURES96=set(['2026-12-04|Eastern Brown|Lynchburg-Clay', '2026-12-08|Eastern Brown|Fairfield', '2026-12-12|Eastern Brown|Waverly', '2026-12-15|Eastern Brown|Whiteoak', '2026-12-18|Eastern Brown|West Union', '2026-12-19|Batavia|Eastern Brown', '2026-12-23|Eastern Brown|Hillsboro', '2026-12-29|Eastern Brown|Georgetown', '2026-12-30|Eastern Brown|TBD', '2027-01-05|Eastern Brown|Peebles', '2027-01-08|Eastern Brown|Ripley', '2027-01-09|Eastern Beaver|Eastern Brown', '2027-01-12|Eastern Brown|Manchester', '2027-01-15|Eastern Brown|North Adams', '2027-01-16|Eastern Brown|Williamsburg', '2027-01-19|Eastern Brown|Lynchburg-Clay', '2027-01-22|Eastern Brown|Fayetteville-Perry', '2027-01-29|Eastern Brown|West Union', '2027-01-30|Eastern Brown|South Webster', '2027-02-05|Eastern Brown|Ripley', '2027-02-09|Eastern Brown|Miami Trace', '2027-02-13|Eastern Brown|North Adams', '2026-12-04|North Adams|West Union', '2026-12-08|North Adams|Peebles', '2026-12-11|North Adams|Waverly', '2026-12-12|Augusta|North Adams', '2026-12-15|Manchester|North Adams', '2026-12-18|North Adams|Ripley', '2026-12-19|Lynchburg-Clay|North Adams', '2026-12-28|North Adams|Southeastern', '2027-01-02|North Adams|Paint Valley', '2027-01-05|Fayetteville-Perry|North Adams', '2027-01-12|North Adams|Whiteoak', '2027-01-16|Blanchester|North Adams', '2027-01-19|North Adams|West Union', '2027-01-22|Lynchburg-Clay|North Adams', '2027-01-26|Hillsboro|North Adams', '2027-01-29|North Adams|Ripley', '2027-01-30|NHCA|North Adams', '2027-02-05|Fairfield|North Adams', '2027-02-06|North Adams|Wheelersburg', '2027-02-12|North Adams|Western Brown', '2026-12-01|Blanchester|Lynchburg-Clay', '2026-12-05|Augusta|Lynchburg-Clay', '2026-12-08|Fayetteville-Perry|Lynchburg-Clay', '2026-12-15|Lynchburg-Clay|Peebles', '2026-12-22|Lynchburg-Clay|McClain', '2026-12-29|Lynchburg-Clay|Paint Valley', '2027-01-05|Lynchburg-Clay|Whiteoak', '2027-01-08|Lynchburg-Clay|West Union', '2027-01-09|Amanda-Clearcreek|Lynchburg-Clay', '2027-01-12|Fairfield|Lynchburg-Clay', '2027-01-15|Lynchburg-Clay|Ripley', '2027-01-29|Lynchburg-Clay|Manchester', '2027-02-02|Hillsboro|Lynchburg-Clay', '2027-02-05|Lynchburg-Clay|West Union', '2027-02-09|Felicity-Franklin|Lynchburg-Clay', '2027-02-12|Lynchburg-Clay|Ripley', '2027-02-16|East Clinton|Lynchburg-Clay', '2027-02-19|Lynchburg-Clay|Western Brown', '2026-12-04|Ripley|Whiteoak', '2026-12-11|Ripley|West Union', '2026-12-15|Fairfield|Ripley', '2026-12-28|Glenwood|Ripley', '2026-12-29|Glenwood|Ripley', '2027-01-02|Green|Ripley', '2027-01-05|Manchester|Ripley', '2027-01-16|Ripley|Sciotoville Community', '2027-01-22|Ripley|West Union', '2027-01-26|Fayetteville-Perry|Ripley', '2027-02-02|Felicity-Franklin|Ripley', '2027-02-06|Clay|Ripley', '2026-12-01|Green|West Union', '2026-12-08|Manchester|West Union', '2026-12-12|Felicity-Franklin|West Union', '2026-12-15|Fayetteville-Perry|West Union', '2026-12-22|Bethel-Tate|West Union', '2027-01-05|Fairfield|West Union', '2027-01-09|Glenwood|West Union', '2027-01-15|East Clinton|West Union', '2027-01-16|Clay|West Union', '2027-01-26|West Union|Whiteoak', '2027-02-02|Blanchester|West Union', '2027-02-06|Scioto Christian|West Union', '2027-02-16|Glenwood|West Union', '2027-02-19|Felicity-Franklin|West Union', '2026-12-01|Fairfield|Valley', '2026-12-04|Fairfield|Fayetteville-Perry', '2026-12-11|Fairfield|Manchester', '2026-12-12|Cedarville|Fairfield', '2026-12-18|Fairfield|Peebles', '2026-12-19|Fairfield|John Marshall', '2026-12-29|East Clinton|Fairfield', '2027-01-02|Fairfield|Southern', '2027-01-09|Fairfield|Georgetown', '2027-01-15|Fairfield|Whiteoak', '2027-01-19|Fairfield|Fayetteville-Perry', '2027-01-22|Fairfield|Manchester', '2027-01-26|Fairfield|Miami Trace', '2027-01-29|Fairfield|Peebles', '2027-02-09|Fairfield|Hillsboro', '2027-02-12|Fairfield|Whiteoak', '2027-02-16|Fairfield|McClain', '2027-02-19|Fairfield|Paint Valley', '2026-12-04|Manchester|Peebles', '2026-12-05|Felicity-Franklin|Peebles', '2026-12-11|Peebles|Whiteoak', '2026-12-29|Peebles|Williamsburg', '2027-01-08|Fayetteville-Perry|Peebles', '2027-01-09|Peebles|Western Latham', '2027-01-12|Peebles|Ripley', '2027-01-16|New Bremen|Peebles', '2027-01-19|Manchester|Peebles', '2027-01-22|Peebles|Whiteoak', '2027-01-23|Circleville|Peebles', '2027-01-30|Peebles|Racine Southern', '2027-02-02|Logan Elm|Peebles', '2027-02-05|Fayetteville-Perry|Peebles', '2027-02-12|Peebles|West Union', '2027-02-13|Ironton|Peebles', '2027-02-16|Northwest|Peebles', '2026-12-01|Notre Dame|Whiteoak', '2026-12-08|South Webster|Whiteoak', '2026-12-18|Fayetteville-Perry|Whiteoak', '2026-12-22|Whiteoak|Williamsburg', '2026-12-29|McClain|Whiteoak', '2026-12-30|Northwest|Whiteoak', '2027-01-08|Manchester|Whiteoak', '2027-01-09|Paint Valley|Whiteoak', '2027-01-16|Piketon|Whiteoak', '2027-01-29|Fayetteville-Perry|Whiteoak', '2027-01-30|Western Brown|Whiteoak', '2027-02-05|Manchester|Whiteoak', '2027-02-19|East Clinton|Whiteoak', '2026-12-11|Fayetteville-Perry|New Miami', '2026-12-12|Fayetteville-Perry|Williamsburg', '2026-12-29|Fayetteville-Perry|Western Brown', '2027-01-15|Fayetteville-Perry|Manchester', '2027-02-02|Fayetteville-Perry|RCCA', '2027-02-12|Fayetteville-Perry|Manchester', '2027-02-16|Clermont Northeastern|Fayetteville-Perry', '2026-12-18|Glenwood|Manchester', '2026-12-19|Clay|Manchester', '2026-12-22|Manchester|Notre Dame', '2026-12-29|Green|Manchester', '2027-01-02|Blanchester|Manchester', '2027-01-16|Georgetown|Manchester', '2027-01-30|Manchester|Portsmouth', '2027-02-09|Manchester|Southeastern', '2027-02-16|Felicity-Franklin|Manchester'])
 with db() as c:
+ c.execute('create table if not exists contact112 (id integer primary key, created integer, topic text, message text)')
  c.execute('create table if not exists account (username text primary key, salt text, digest text)');c.execute('create table if not exists state (key text primary key, value text)')
 def digest(p,s): return hashlib.scrypt(p.encode(),salt=bytes.fromhex(s),n=16384,r=8,p=1).hex()
 with db() as c: account=c.execute('select username,salt,digest from account').fetchone()
@@ -68,7 +71,7 @@ def issue(t,u,remember):
  revoke(t);t=secrets.token_urlsafe(32);csrf=secrets.token_urlsafe(32)
  ttl=(7 if u=='admin' else 30)*86400 if remember else 28800
  with db() as c:c.execute('insert into auth_sessions values (?,?,?,?)',(token_hash(t),csrf,u,time.time()+ttl))
- cookie=f'sosn_session={t}; HttpOnly; SameSite=Strict; Path=/' + (f'; Max-Age={ttl}' if remember else '')
+ cookie=f'sosn_session={t}; HttpOnly; SameSite=Lax; Path=/' + (f'; Max-Age={ttl}' if remember else '')
  return csrf,cookie
 def verified_gif(gid):
  if not isinstance(gid,str) or not re.fullmatch(r'[A-Za-z0-9]{1,80}',gid):return ''
@@ -180,9 +183,13 @@ class Handler(BaseHTTPRequestHandler):
     likes=conn.execute('select l.post,count(*),max(l.username=?) from likes l join posts p on p.id=l.post where p.game=? group by l.post',(u,game)).fetchall(); lm={r[0]:r[1:] for r in likes}
     return self.reply(200,{'posts':[{'key':r[0],'parent':r[1],'name':r[2],**public_profile(conn,r[2]),'text':r[3],'gif':r[5],'time':discussion_time(r[4]),'likes':lm.get(r[0],(0,0))[0],'liked':bool(lm.get(r[0],(0,0))[1]),'canDelete':u=='admin' or u==r[2]} for r in rows]})
 
+  if url.path=='/contact':return self.reply(200,(ROOT/'contact.html').read_bytes(),html=True)
+  if url.path=='/api/contact112':
+   if u!='admin':return self.reply(403,{})
+   with db() as conn:return self.reply(200,{'messages':conn.execute('select id,created,topic,message from contact112 order by id desc limit 200').fetchall()})
   if self.path=='/health':return self.reply(200,{'ok':True})
-  if self.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
-  if self.path=='/':return self.reply(200,(ROOT/'index.html').read_bytes(),html=True)
+  if url.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
+  if url.path=='/':return self.reply(200,(ROOT/'index.html').read_bytes(),html=True)
   if self.path=='/api/state':
    t,c=self.session();return self.reply(200,{'state':state(),'admin':role(t)=='admin','fan':role(t) if role(t) not in (None,'admin') else '', 'csrf':c})
   if self.path=='/api/analytics':
@@ -197,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
    return self.reply(200,data)
   self.reply(404,{})
  def do_POST(self):
-  if self.headers.get('Origin')!=PUBLIC_ORIGIN or self.headers.get('Content-Type')!='application/json':return self.reply(403,{})
+  if self.headers.get('Origin') not in ALLOWED_ORIGINS or self.headers.get('Content-Type','').split(';')[0].strip()!='application/json':return self.reply(403,{'error':'Website address not authorized. Open the official HTTPS SOSN address.'})
   try:
    n=int(self.headers.get('Content-Length','0'));
    if not 0<n<=(5300000 if self.path=='/api/edit98' else 100000): return self.reply(413,{})
@@ -210,6 +217,16 @@ class Handler(BaseHTTPRequestHandler):
    for key,values in list(attempts.items()):
     if not values or values[-1]<now-300: attempts.pop(key,None)
    t,c=self.session()
+   if self.path=='/api/contact112':
+    topic=v.get('topic');message=v.get('message');trap=v.get('website','')
+    if trap or topic not in ('General','Score correction','Privacy','News tip','Sponsorship') or not isinstance(message,str) or not 10<=len(message.strip())<=1500:return self.reply(400,{'error':'Enter a valid message (10–1500 characters).'})
+    key='contact:'+self.client_address[0];a=[x for x in attempts.get(key,[]) if now-x<300]
+    if len(a)>=3:return self.reply(429,{'error':'Please try again in five minutes.'})
+    a.append(now);attempts[key]=a
+    with db() as conn:
+     conn.execute('delete from contact112 where created<?',(int(now)-90*86400,))
+     conn.execute('insert into contact112(created,topic,message) values (?,?,?)',(int(now),topic,message.strip()))
+    return self.reply(200,{'ok':True})
    if self.path=='/api/visit':
     page=v.get('page'); allowed=['Home','Standings','Player Hub','Conference Standings','Overall Standings','Admin’s Picks','Fan Picks','Scoring Leaders','Player Rankings','Teams','Game Center','My Teams','My Profile','Random Team','Weekly Spotlight','Fan Community','Season Simulator','Admin Studio','Settings','Fan Account','Analytics','Sponsors']
     if page not in allowed:return self.reply(400,{})
@@ -303,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
      conn.execute('insert into mini81 values (?,?,?,?) on conflict(username) do update set wins=wins+excluded.wins,losses=losses+excluded.losses,last=excluded.last',(u,win,1-win,now))
      record=conn.execute('select wins,losses from mini81 where username=?',(u,)).fetchone()
     return self.reply(200,{'score':[a,b],'record':record,'rows':mini_board()})
-   if self.path=='/api/logout':revoke(t);return self.reply(200,{},'sosn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+   if self.path=='/api/logout':revoke(t);return self.reply(200,{},'sosn_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')
    if self.path in ('/api/post','/api/deletepost','/api/likepost','/api/follow'):
     u=role(t)
     if not u:return self.reply(403,{})
