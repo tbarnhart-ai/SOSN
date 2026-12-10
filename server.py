@@ -1,3 +1,5 @@
+import base64, io
+from PIL import Image, ImageOps
 import re, urllib.request, urllib.parse, os, json, secrets, hashlib, hmac, time, getpass, sqlite3, threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -79,6 +81,20 @@ def verified_gif(gid):
   if d.get('rating')=='g' and u.scheme=='https' and re.fullmatch(r'media[0-9]*\.giphy\.com',u.netloc):return media
  except Exception:pass
  return ''
+
+def clean_photo(value,limit):
+ if not value:return ''
+ try:
+  raw=base64.b64decode(value.split(',',1)[1],validate=True)
+  with Image.open(io.BytesIO(raw)) as im:
+   if im.width*im.height>16000000:return None
+   im=ImageOps.exif_transpose(im).convert('RGB');im.thumbnail((1600,1600))
+   for quality in (90,80,65,45):
+    out=io.BytesIO();im.save(out,format='JPEG',quality=quality)
+    result='data:image/jpeg;base64,'+base64.b64encode(out.getvalue()).decode()
+    if len(result)<=limit:return result
+ except Exception:pass
+ return None
 
 def public_profile(conn,u,photo=True):
  row=conn.execute("select value from fanstate where username=? and key='publicprofile'",(u,)).fetchone()
@@ -231,9 +247,15 @@ class Handler(BaseHTTPRequestHandler):
      elif self.path=='/api/edit98':
       if not conn.execute("select 1 from claims98 where player=? and username=? and status='approved'",(player,u)).fetchone():return self.reply(403,{})
       data={k:v.get(k,'') for k in ('bio','stats','photo','avatar','instagram','tiktok')}
+      height=v.get('height','')
+      if not isinstance(height,str) or (height and (not re.fullmatch(r'[0-9]{2}',height) or not 36<=int(height)<=95)):return self.reply(400,{'error':'Select a valid roster height.'})
+      data['height']=str(int(height)//12)+"'"+str(int(height)%12)+'"' if height else '' 
       if any(not isinstance(x,str) for x in data.values()) or len(data['bio'])>500 or len(data['stats'])>500 or len(data['photo'])>4000000:return self.reply(400,{})
       if data['photo'] and not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+',data['photo']):return self.reply(400,{})
       if len(data['avatar'])>1000000 or (data['avatar'] and not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+',data['avatar'])):return self.reply(400,{})
+      for field,limit in (('photo',4000000),('avatar',1000000)):
+       data[field]=clean_photo(data[field],limit)
+       if data[field] is None:return self.reply(400,{'error':'Invalid or oversized photo.'})
       for platform,limit in (('instagram',30),('tiktok',24)):
        raw=data[platform].strip()
        if raw and ('/' in raw or ':' in raw):
@@ -322,6 +344,10 @@ class Handler(BaseHTTPRequestHandler):
       raw=base64.b64decode(avatar.split(',',1)[1],validate=True)
       if not (raw.startswith(b'\x89PNG\r\n\x1a\n') or raw.startswith(b'\xff\xd8\xff') or (raw.startswith(b'RIFF') and raw[8:12]==b'WEBP')):return self.reply(400,{})
      except ValueError:return self.reply(400,{})
+    for field in ('avatar','banner'):
+     v[field]=clean_photo(v.get(field,''),45000)
+     if v[field] is None:return self.reply(400,{'error':'Invalid or oversized image.'})
+    banner=v['banner']
     with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,'publicprofile',json.dumps({'team':team,'avatar':v.get('avatar'),'bio':bio,'banner':banner,'color':color,'bannerColor':bannerColor})))
     return self.reply(200,{})
    if self.path=='/api/fansave':

@@ -1,2 +1,4 @@
 waitress==3.0.2
 tzdata>=2025.2
+
+Pillow>=11.3,<13
