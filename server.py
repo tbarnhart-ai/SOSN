@@ -41,6 +41,10 @@ with db() as c:
 with db() as c:
  c.execute('create table if not exists auth_sessions (token_hash text primary key, csrf text not null, role text not null, expires real not null)')
  c.execute('create index if not exists auth_sessions_expiry on auth_sessions(expires)')
+with db() as c:
+ c.execute("create table if not exists mini81 (username text primary key, wins integer not null, losses integer not null, last real not null)")
+def mini_board():
+ with db() as c:return [{"name":r[0],"wins":r[1],"losses":r[2]} for r in c.execute("select username,wins,losses from mini81 where wins+losses>=10 order by 1.0*wins/(wins+losses) desc,wins desc,username limit 3")]
 def token_hash(t): return hashlib.sha256(t.encode()).hexdigest()
 def session_row(t):
  if not t or len(t)>128:return None
@@ -106,6 +110,7 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   from urllib.parse import urlsplit,parse_qs
   url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=role(t)
+  if url.path=='/api/miniboard':return self.reply(200,{'rows':mini_board()})
   if url.path=='/api/gifconfig':return self.reply(200,{'key':os.environ.get('SOSN_GIPHY_KEY','')}) if u and u!='admin' else self.reply(403,{})
   if url.path in ('/api/posts','/api/users','/api/profile'):
    if not u:return self.reply(403,{})
@@ -185,6 +190,18 @@ class Handler(BaseHTTPRequestHandler):
     if not isinstance(p,str) or len(p)>1024 or u!=account[0] or not hmac.compare_digest(digest(p,account[1]),account[2]):return self.reply(401,{})
     attempts.pop(ip,None);c,cookie=issue(t,'admin',v.get('remember') is True);return self.reply(200,{'admin':True,'csrf':c},cookie)
    if not t or not hmac.compare_digest(c,self.headers.get('X-CSRF-Token','')):return self.reply(403,{})
+   if self.path=='/api/miniplay':
+    u=role(t);pick=v.get('pick')
+    if not u or u=='admin' or type(pick)!=int or pick not in (0,1):return self.reply(400,{})
+    with db() as conn:
+     old=conn.execute('select last from mini81 where username=?',(u,)).fetchone()
+     if old and now-old[0]<2:return self.reply(429,{})
+     a,b=50+secrets.randbelow(31),50+secrets.randbelow(31)
+     while a==b:b=50+secrets.randbelow(31)
+     win=int(pick==(0 if a>b else 1))
+     conn.execute('insert into mini81 values (?,?,?,?) on conflict(username) do update set wins=wins+excluded.wins,losses=losses+excluded.losses,last=excluded.last',(u,win,1-win,now))
+     record=conn.execute('select wins,losses from mini81 where username=?',(u,)).fetchone()
+    return self.reply(200,{'score':[a,b],'record':record,'rows':mini_board()})
    if self.path=='/api/logout':revoke(t);return self.reply(200,{},'sosn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
    if self.path in ('/api/post','/api/deletepost','/api/likepost','/api/follow'):
     u=role(t)
