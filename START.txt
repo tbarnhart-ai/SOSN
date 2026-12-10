@@ -1,4 +1,4 @@
-SOSN V62 — deployment candidate
+SOSN V73 — deployment candidate
 1. With a parent/guardian, create hosting and GitHub accounts if required. Upload these files to a private repository (never upload a database or passwords).
 2. Deploy the repository as a Railway service using the included Dockerfile. Generate a public HTTPS domain. Attach a persistent volume at /data and ensure the application user can write to it.
 3. Set SOSN_ORIGIN to the exact HTTPS origin (no path), SOSN_DB=/data/private.sqlite3, SOSN_ADMIN_USER to your chosen username and SOSN_ADMIN_PASSWORD to a unique 16+ character password. Redeploy. Remove the bootstrap password variable after successful initialization. Keep one replica; sessions are in memory and reset on restart.
@@ -7,3 +7,5 @@ SOSN V62 — deployment candidate
 6. Local test: set SOSN_ADMIN_USER and SOSN_ADMIN_PASSWORD environment variables, pip install -r requirements.txt, then waitress-serve --listen=127.0.0.1:8765 app:application. Open http://127.0.0.1:8765.
 
 GIF setup: Set SOSN_GIPHY_KEY to your GIPHY web API key. This key is exposed to signed-in browsers for direct provider search. G-rated GIFs are verified server-side before posting. Review provider terms, attribution and privacy before public enablement.
+
+Discussion timestamps use America/New_York (EST/EDT).

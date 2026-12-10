@@ -1,6 +1,13 @@
 import re, urllib.request, urllib.parse, os, json, secrets, hashlib, hmac, time, getpass, sqlite3, threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+EASTERN = ZoneInfo("America/New_York")
+def discussion_time(timestamp):
+ return datetime.fromtimestamp(timestamp, EASTERN).strftime("%Y-%m-%d %I:%M %p %Z")
+
 from http.cookies import SimpleCookie
 ROOT=Path(__file__).resolve().parent
 PUBLIC_ORIGIN=os.environ.get('SOSN_ORIGIN','http://127.0.0.1:8765').rstrip('/')
@@ -100,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
     except (ValueError,AssertionError):return self.reply(400,{})
     rows=conn.execute('select id,parent,author,body,created,gif from posts where game=? order by id desc limit 500',(game,)).fetchall()
     likes=conn.execute('select l.post,count(*),max(l.username=?) from likes l join posts p on p.id=l.post where p.game=? group by l.post',(u,game)).fetchall(); lm={r[0]:r[1:] for r in likes}
-    return self.reply(200,{'posts':[{'key':r[0],'parent':r[1],'name':r[2],**public_profile(conn,r[2]),'text':r[3],'gif':r[5],'time':time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(r[4])),'likes':lm.get(r[0],(0,0))[0],'liked':bool(lm.get(r[0],(0,0))[1]),'canDelete':u=='admin' or u==r[2]} for r in rows]})
+    return self.reply(200,{'posts':[{'key':r[0],'parent':r[1],'name':r[2],**public_profile(conn,r[2]),'text':r[3],'gif':r[5],'time':discussion_time(r[4]),'likes':lm.get(r[0],(0,0))[0],'liked':bool(lm.get(r[0],(0,0))[1]),'canDelete':u=='admin' or u==r[2]} for r in rows]})
 
   if self.path=='/health':return self.reply(200,{'ok':True})
   if self.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
@@ -217,6 +224,27 @@ class Handler(BaseHTTPRequestHandler):
     if not u or u=='admin' or k!='favorites' or not isinstance(x,list) or len(x)>10 or any(type(i)!=int or not 0<=i<10 for i in x):return self.reply(400,{})
     with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,k,json.dumps(x)))
     return self.reply(200,{})
+   if self.path=='/api/adminpick':
+    if roles.get(t)!='admin':return self.reply(403,{})
+    key=v.get('key');winner=v.get('winner')
+    if not isinstance(key,str) or len(key)>250 or not isinstance(winner,str):return self.reply(400,{})
+    parts=key.split('|')
+    from datetime import date,datetime
+    from zoneinfo import ZoneInfo
+    if len(parts)!=3 or winner not in parts[1:] or parts[1]>=parts[2]:return self.reply(400,{})
+    try: game_date=date.fromisoformat(parts[0])
+    except ValueError:return self.reply(400,{})
+    if game_date<=datetime.now(ZoneInfo('America/New_York')).date():return self.reply(400,{})
+    with db() as conn:
+     conn.execute('BEGIN IMMEDIATE')
+     row=conn.execute("select value from state where key='scores37'").fetchone()
+     if row and key in json.loads(row[0]):return self.reply(400,{})
+     row=conn.execute("select value from state where key='adminPicks74'").fetchone()
+     picks=json.loads(row[0]) if row else {}
+     if len(picks)>=500 and key not in picks:return self.reply(400,{})
+     picks[key]=winner
+     conn.execute('insert or replace into state values (?,?)',('adminPicks74',json.dumps(picks)))
+    return self.reply(200,{'state':state()})
    if self.path=='/api/publish':
     if roles.get(t)!='admin':return self.reply(403,{})
     k=v.get('key');x=v.get('value')
