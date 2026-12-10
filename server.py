@@ -312,11 +312,11 @@ class Handler(BaseHTTPRequestHandler):
     if not u or u=='admin':return self.reply(403,{})
     if team not in ['']+[str(i) for i in range(10)] or not isinstance(bio,str) or len(bio)>180 or not isinstance(avatar,str) or len(avatar)>45000:return self.reply(400,{})
     banner=v.get('banner',''); color=v.get('color','#f2ca78'); bannerColor=v.get('bannerColor','#304159')
-    import re
+    # re imported at module scope
     if not isinstance(banner,str) or len(banner)>45000 or any(not isinstance(c,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',c) for c in (color,bannerColor)):return self.reply(400,{})
     for avatar in (avatar,banner):
      if not avatar:continue
-     import base64,re
+     import base64
      if not re.fullmatch(r'data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+',avatar):return self.reply(400,{})
      try:
       raw=base64.b64decode(avatar.split(',',1)[1],validate=True)
