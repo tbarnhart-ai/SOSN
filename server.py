@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
   if self.headers.get('Origin')!=PUBLIC_ORIGIN or self.headers.get('Content-Type')!='application/json':return self.reply(403,{})
   try:
    n=int(self.headers.get('Content-Length','0'));
-   if not 0<n<=100000: return self.reply(413,{})
+   if not 0<n<=(5300000 if self.path=='/api/edit98' else 100000): return self.reply(413,{})
    v=json.loads(self.rfile.read(n));
    if not isinstance(v,dict): return self.reply(400,{})
   except Exception:return self.reply(400,{})
@@ -230,9 +230,13 @@ class Handler(BaseHTTPRequestHandler):
       except sqlite3.IntegrityError:return self.reply(409,{})
      elif self.path=='/api/edit98':
       if not conn.execute("select 1 from claims98 where player=? and username=? and status='approved'",(player,u)).fetchone():return self.reply(403,{})
-      data={k:v.get(k,'') for k in ('bio','stats','photo')}
-      if any(not isinstance(x,str) for x in data.values()) or len(data['bio'])>500 or len(data['stats'])>500 or len(data['photo'])>65000:return self.reply(400,{})
+      data={k:v.get(k,'') for k in ('bio','stats','photo','avatar','instagram','tiktok')}
+      if any(not isinstance(x,str) for x in data.values()) or len(data['bio'])>500 or len(data['stats'])>500 or len(data['photo'])>4000000:return self.reply(400,{})
       if data['photo'] and not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+',data['photo']):return self.reply(400,{})
+      if len(data['avatar'])>1000000 or (data['avatar'] and not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+',data['avatar'])):return self.reply(400,{})
+      if data['instagram'] and not re.fullmatch(r'[A-Za-z0-9_.]{1,30}',data['instagram']):return self.reply(400,{})
+      if data['tiktok'] and not re.fullmatch(r'[A-Za-z0-9_.]{1,24}',data['tiktok']):return self.reply(400,{})
+      if (data['instagram'] or data['tiktok']) and v.get('consent') is not True:return self.reply(400,{})
       conn.execute('insert or replace into review98 values (?,?)',(player,json.dumps(data)))
      else:
       if u!='admin':return self.reply(403,{})
