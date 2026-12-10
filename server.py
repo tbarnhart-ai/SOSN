@@ -30,6 +30,11 @@ with db() as c:
  c.execute('create table if not exists likes (post integer, username text, primary key(post,username))')
  c.execute('create table if not exists follows (username text, target text, primary key(username,target))')
 roles={}
+def public_profile(conn,u,photo=True):
+ row=conn.execute("select value from fanstate where username=? and key='publicprofile'",(u,)).fetchone()
+ p=json.loads(row[0]) if row else {}
+ return {'name':u,'team':p.get('team',''),'avatar':p.get('avatar','') if photo else '', 'bio':p.get('bio','')}
+
 def state():
  with db() as c:return {k:json.loads(v) for k,v in c.execute('select key,value from state')}
 def valid(k,v):
@@ -63,20 +68,24 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   from urllib.parse import urlsplit,parse_qs
   url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=roles.get(t)
-  if url.path in ('/api/posts','/api/users'):
+  if url.path in ('/api/posts','/api/users','/api/profile'):
    if not u:return self.reply(403,{})
    with db() as conn:
+    if url.path=='/api/profile':
+     target=q.get('u',[''])[0]
+     if not conn.execute('select 1 from fans where username=?',(target,)).fetchone():return self.reply(404,{})
+     return self.reply(200,{'profile':public_profile(conn,target),'following':bool(conn.execute('select 1 from follows where username=? and target=?',(u,target)).fetchone())})
     if url.path=='/api/users':
      term=q.get('q',[''])[0].lower()
      if not __import__('re').fullmatch('[a-z0-9_]{2,30}',term):return self.reply(400,{})
      rows=conn.execute('select username from fans where instr(username,?)=1 order by username limit 30',(term,)).fetchall()
      following={r[0] for r in conn.execute('select target from follows where username=?',(u,))}
-     return self.reply(200,{'users':[{'username':r[0],'following':r[0] in following} for r in rows]})
-    try:game=int(q.get('game',[''])[0]);assert 0<=game<10000
+     return self.reply(200,{'users':[{'username':r[0],'following':r[0] in following,**public_profile(conn,r[0])} for r in rows]})
+    try:game=int(q.get('game',[''])[0]);assert -1<=game<10000
     except (ValueError,AssertionError):return self.reply(400,{})
     rows=conn.execute('select id,parent,author,body,created from posts where game=? order by id desc limit 500',(game,)).fetchall()
     likes=conn.execute('select l.post,count(*),max(l.username=?) from likes l join posts p on p.id=l.post where p.game=? group by l.post',(u,game)).fetchall(); lm={r[0]:r[1:] for r in likes}
-    return self.reply(200,{'posts':[{'key':r[0],'parent':r[1],'name':r[2],'text':r[3],'time':time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(r[4])),'likes':lm.get(r[0],(0,0))[0],'liked':bool(lm.get(r[0],(0,0))[1]),'canDelete':u=='admin' or u==r[2]} for r in rows]})
+    return self.reply(200,{'posts':[{'key':r[0],'parent':r[1],'name':r[2],**public_profile(conn,r[2]),'text':r[3],'time':time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(r[4])),'likes':lm.get(r[0],(0,0))[0],'liked':bool(lm.get(r[0],(0,0))[1]),'canDelete':u=='admin' or u==r[2]} for r in rows]})
 
   if self.path=='/health':return self.reply(200,{'ok':True})
   if self.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
@@ -151,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
       return self.reply(200,{})
      if self.path=='/api/post':
       game=v.get('game');parent=v.get('parent');body=v.get('text')
-      if u=='admin' or type(game)!=int or not 0<=game<10000 or not isinstance(body,str) or not 1<=len(body.strip())<=500:return self.reply(400,{})
+      if u=='admin' or type(game)!=int or not -1<=game<10000 or not isinstance(body,str) or not 1<=len(body.strip())<=500:return self.reply(400,{})
       if parent is not None and (type(parent)!=int or not conn.execute('select 1 from posts where id=? and game=? and parent is null',(parent,game)).fetchone()):return self.reply(400,{})
       if conn.execute('select 1 from posts where author=? and created>?',(u,int(now)-3)).fetchone():return self.reply(429,{})
       conn.execute('insert into posts(game,parent,author,body,created) values (?,?,?,?,?)',(game,parent,u,body.strip(),int(now)))
@@ -169,6 +178,19 @@ class Handler(BaseHTTPRequestHandler):
       if conn.execute('select 1 from likes where post=? and username=?',(key,u)).fetchone():conn.execute('delete from likes where post=? and username=?',(key,u))
       else:conn.execute('insert into likes values (?,?)',(key,u))
      return self.reply(200,{})
+   if self.path=='/api/profile':
+    u=roles.get(t); team=v.get('team'); avatar=v.get('avatar'); bio=v.get('bio')
+    if not u or u=='admin':return self.reply(403,{})
+    if team not in ['']+[str(i) for i in range(10)] or not isinstance(bio,str) or len(bio)>180 or not isinstance(avatar,str) or len(avatar)>45000:return self.reply(400,{})
+    if avatar:
+     import base64,re
+     if not re.fullmatch(r'data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+',avatar):return self.reply(400,{})
+     try:
+      raw=base64.b64decode(avatar.split(',',1)[1],validate=True)
+      if not (raw.startswith(b'\x89PNG\r\n\x1a\n') or raw.startswith(b'\xff\xd8\xff') or (raw.startswith(b'RIFF') and raw[8:12]==b'WEBP')):return self.reply(400,{})
+     except ValueError:return self.reply(400,{})
+    with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,'publicprofile',json.dumps({'team':team,'avatar':avatar,'bio':bio})))
+    return self.reply(200,{})
    if self.path=='/api/fansave':
     u=roles.get(t);k=v.get('key');x=v.get('value')
     if not u or u=='admin' or k!='favorites' or not isinstance(x,list) or len(x)>10 or any(type(i)!=int or not 0<=i<10 for i in x):return self.reply(400,{})
