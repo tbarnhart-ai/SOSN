@@ -17,6 +17,7 @@ DB.parent.mkdir(parents=True,exist_ok=True)
 if os.environ.get('RAILWAY_ENVIRONMENT') and (not PRODUCTION or not os.environ.get('SOSN_DB')): raise RuntimeError('Set HTTPS SOSN_ORIGIN and persistent SOSN_DB')
 lock=threading.RLock(); attempts={}
 def db(): return sqlite3.connect(DB)
+FIXTURES96=set(['2026-12-04|Eastern Brown|Lynchburg-Clay', '2026-12-08|Eastern Brown|Fairfield', '2026-12-12|Eastern Brown|Waverly', '2026-12-15|Eastern Brown|Whiteoak', '2026-12-18|Eastern Brown|West Union', '2026-12-19|Batavia|Eastern Brown', '2026-12-23|Eastern Brown|Hillsboro', '2026-12-29|Eastern Brown|Georgetown', '2026-12-30|Eastern Brown|TBD', '2027-01-05|Eastern Brown|Peebles', '2027-01-08|Eastern Brown|Ripley', '2027-01-09|Eastern Beaver|Eastern Brown', '2027-01-12|Eastern Brown|Manchester', '2027-01-15|Eastern Brown|North Adams', '2027-01-16|Eastern Brown|Williamsburg', '2027-01-19|Eastern Brown|Lynchburg-Clay', '2027-01-22|Eastern Brown|Fayetteville-Perry', '2027-01-29|Eastern Brown|West Union', '2027-01-30|Eastern Brown|South Webster', '2027-02-05|Eastern Brown|Ripley', '2027-02-09|Eastern Brown|Miami Trace', '2027-02-13|Eastern Brown|North Adams', '2026-12-04|North Adams|West Union', '2026-12-08|North Adams|Peebles', '2026-12-11|North Adams|Waverly', '2026-12-12|Augusta|North Adams', '2026-12-15|Manchester|North Adams', '2026-12-18|North Adams|Ripley', '2026-12-19|Lynchburg-Clay|North Adams', '2026-12-28|North Adams|Southeastern', '2027-01-02|North Adams|Paint Valley', '2027-01-05|Fayetteville-Perry|North Adams', '2027-01-12|North Adams|Whiteoak', '2027-01-16|Blanchester|North Adams', '2027-01-19|North Adams|West Union', '2027-01-22|Lynchburg-Clay|North Adams', '2027-01-26|Hillsboro|North Adams', '2027-01-29|North Adams|Ripley', '2027-01-30|NHCA|North Adams', '2027-02-05|Fairfield|North Adams', '2027-02-06|North Adams|Wheelersburg', '2027-02-12|North Adams|Western Brown', '2026-12-01|Blanchester|Lynchburg-Clay', '2026-12-05|Augusta|Lynchburg-Clay', '2026-12-08|Fayetteville-Perry|Lynchburg-Clay', '2026-12-15|Lynchburg-Clay|Peebles', '2026-12-22|Lynchburg-Clay|McClain', '2026-12-29|Lynchburg-Clay|Paint Valley', '2027-01-05|Lynchburg-Clay|Whiteoak', '2027-01-08|Lynchburg-Clay|West Union', '2027-01-09|Amanda-Clearcreek|Lynchburg-Clay', '2027-01-12|Fairfield|Lynchburg-Clay', '2027-01-15|Lynchburg-Clay|Ripley', '2027-01-29|Lynchburg-Clay|Manchester', '2027-02-02|Hillsboro|Lynchburg-Clay', '2027-02-05|Lynchburg-Clay|West Union', '2027-02-09|Felicity-Franklin|Lynchburg-Clay', '2027-02-12|Lynchburg-Clay|Ripley', '2027-02-16|East Clinton|Lynchburg-Clay', '2027-02-19|Lynchburg-Clay|Western Brown', '2026-12-04|Ripley|Whiteoak', '2026-12-11|Ripley|West Union', '2026-12-15|Fairfield|Ripley', '2026-12-28|Glenwood|Ripley', '2026-12-29|Glenwood|Ripley', '2027-01-02|Green|Ripley', '2027-01-05|Manchester|Ripley', '2027-01-16|Ripley|Sciotoville Community', '2027-01-22|Ripley|West Union', '2027-01-26|Fayetteville-Perry|Ripley', '2027-02-02|Felicity-Franklin|Ripley', '2027-02-06|Clay|Ripley', '2026-12-01|Green|West Union', '2026-12-08|Manchester|West Union', '2026-12-12|Felicity-Franklin|West Union', '2026-12-15|Fayetteville-Perry|West Union', '2026-12-22|Bethel-Tate|West Union', '2027-01-05|Fairfield|West Union', '2027-01-09|Glenwood|West Union', '2027-01-15|East Clinton|West Union', '2027-01-16|Clay|West Union', '2027-01-26|West Union|Whiteoak', '2027-02-02|Blanchester|West Union', '2027-02-06|Scioto Christian|West Union', '2027-02-16|Glenwood|West Union', '2027-02-19|Felicity-Franklin|West Union', '2026-12-01|Fairfield|Valley', '2026-12-04|Fairfield|Fayetteville-Perry', '2026-12-11|Fairfield|Manchester', '2026-12-12|Cedarville|Fairfield', '2026-12-18|Fairfield|Peebles', '2026-12-19|Fairfield|John Marshall', '2026-12-29|East Clinton|Fairfield', '2027-01-02|Fairfield|Southern', '2027-01-09|Fairfield|Georgetown', '2027-01-15|Fairfield|Whiteoak', '2027-01-19|Fairfield|Fayetteville-Perry', '2027-01-22|Fairfield|Manchester', '2027-01-26|Fairfield|Miami Trace', '2027-01-29|Fairfield|Peebles', '2027-02-09|Fairfield|Hillsboro', '2027-02-12|Fairfield|Whiteoak', '2027-02-16|Fairfield|McClain', '2027-02-19|Fairfield|Paint Valley', '2026-12-04|Manchester|Peebles', '2026-12-05|Felicity-Franklin|Peebles', '2026-12-11|Peebles|Whiteoak', '2026-12-29|Peebles|Williamsburg', '2027-01-08|Fayetteville-Perry|Peebles', '2027-01-09|Peebles|Western Latham', '2027-01-12|Peebles|Ripley', '2027-01-16|New Bremen|Peebles', '2027-01-19|Manchester|Peebles', '2027-01-22|Peebles|Whiteoak', '2027-01-23|Circleville|Peebles', '2027-01-30|Peebles|Racine Southern', '2027-02-02|Logan Elm|Peebles', '2027-02-05|Fayetteville-Perry|Peebles', '2027-02-12|Peebles|West Union', '2027-02-13|Ironton|Peebles', '2027-02-16|Northwest|Peebles', '2026-12-01|Notre Dame|Whiteoak', '2026-12-08|South Webster|Whiteoak', '2026-12-18|Fayetteville-Perry|Whiteoak', '2026-12-22|Whiteoak|Williamsburg', '2026-12-29|McClain|Whiteoak', '2026-12-30|Northwest|Whiteoak', '2027-01-08|Manchester|Whiteoak', '2027-01-09|Paint Valley|Whiteoak', '2027-01-16|Piketon|Whiteoak', '2027-01-29|Fayetteville-Perry|Whiteoak', '2027-01-30|Western Brown|Whiteoak', '2027-02-05|Manchester|Whiteoak', '2027-02-19|East Clinton|Whiteoak', '2026-12-11|Fayetteville-Perry|New Miami', '2026-12-12|Fayetteville-Perry|Williamsburg', '2026-12-29|Fayetteville-Perry|Western Brown', '2027-01-15|Fayetteville-Perry|Manchester', '2027-02-02|Fayetteville-Perry|RCCA', '2027-02-12|Fayetteville-Perry|Manchester', '2027-02-16|Clermont Northeastern|Fayetteville-Perry', '2026-12-18|Glenwood|Manchester', '2026-12-19|Clay|Manchester', '2026-12-22|Manchester|Notre Dame', '2026-12-29|Green|Manchester', '2027-01-02|Blanchester|Manchester', '2027-01-16|Georgetown|Manchester', '2027-01-30|Manchester|Portsmouth', '2027-02-09|Manchester|Southeastern', '2027-02-16|Felicity-Franklin|Manchester'])
 with db() as c:
  c.execute('create table if not exists account (username text primary key, salt text, digest text)');c.execute('create table if not exists state (key text primary key, value text)')
 def digest(p,s): return hashlib.scrypt(p.encode(),salt=bytes.fromhex(s),n=16384,r=8,p=1).hex()
@@ -110,6 +111,14 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   from urllib.parse import urlsplit,parse_qs
   url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=role(t)
+  if url.path=='/api/fanvotes96':
+   votes={}
+   with db() as conn:
+    for (raw,) in conn.execute("select value from fanstate join fans using(username) where key='seasonPicks'"):
+     for key,winner in json.loads(raw).items():
+      if key in FIXTURES96 and winner in key.split('|')[1:]:
+       v=votes.setdefault(key,{});v[winner]=v.get(winner,0)+1
+   return self.reply(200,{'votes':votes})
   if url.path=='/api/miniboard':return self.reply(200,{'rows':mini_board()})
   if url.path=='/api/gifconfig':return self.reply(200,{'key':os.environ.get('SOSN_GIPHY_KEY','')}) if u and u!='admin' else self.reply(403,{})
   if url.path in ('/api/posts','/api/users','/api/profile'):
@@ -162,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
     if not values or values[-1]<now-300: attempts.pop(key,None)
    t,c=self.session()
    if self.path=='/api/visit':
-    page=v.get('page'); allowed=['Home','Conference Standings','Overall Standings','Admin’s Picks','Fan Picks','Scoring Leaders','Player Rankings','Teams','Game Center','My Teams','My Profile','Random Team','Weekly Spotlight','Fan Community','Season Simulator','Admin Studio','Settings','Fan Account','Analytics','Sponsors']
+    page=v.get('page'); allowed=['Home','Standings','Player Hub','Conference Standings','Overall Standings','Admin’s Picks','Fan Picks','Scoring Leaders','Player Rankings','Teams','Game Center','My Teams','My Profile','Random Team','Weekly Spotlight','Fan Community','Season Simulator','Admin Studio','Settings','Fan Account','Analytics','Sponsors']
     if page not in allowed:return self.reply(400,{})
     with db() as conn:conn.execute('insert into visits values (date("now"),?,1) on conflict(day,page) do update set count=count+1',(page,))
     return self.reply(200,{})
@@ -257,6 +266,19 @@ class Handler(BaseHTTPRequestHandler):
     if not u or u=='admin' or k!='favorites' or not isinstance(x,list) or len(x)>10 or any(type(i)!=int or not 0<=i<10 for i in x):return self.reply(400,{})
     with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,k,json.dumps(x)))
     return self.reply(200,{})
+   if self.path=='/api/fanpick96':
+    u=role(t);key=v.get('key');winner=v.get('winner')
+    if not u or u=='admin':return self.reply(403,{})
+    if not isinstance(key,str) or key not in FIXTURES96 or winner not in key.split('|')[1:]:return self.reply(400,{})
+    if key.split('|')[0]<=__import__("datetime").datetime.now(EASTERN).date().isoformat():return self.reply(400,{})
+    with db() as conn:
+     conn.execute('BEGIN IMMEDIATE')
+     row=conn.execute("select value from state where key='scores37'").fetchone()
+     if row and key in json.loads(row[0]):return self.reply(400,{})
+     row=conn.execute("select value from fanstate where username=? and key='seasonPicks'",(u,)).fetchone()
+     picks=json.loads(row[0]) if row else {};picks[key]=winner
+     conn.execute('insert or replace into fanstate values (?,?,?)',(u,'seasonPicks',json.dumps(picks)))
+    return self.reply(200,{'picks':picks})
    if self.path=='/api/adminpick':
     if role(t)!='admin':return self.reply(403,{})
     key=v.get('key');winner=v.get('winner')
