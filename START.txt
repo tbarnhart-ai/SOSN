@@ -5,3 +5,5 @@ SOSN V62 — deployment candidate
 4. Open the domain, test Admin Studio, publish a test update, restart and verify it persists. Test iPhone Safari and desktop. Configure provider rate limiting, backups and monitoring before sharing widely. Do not use the built-in development server publicly.
 5. Registration is disabled on HTTPS by default. Complete the privacy notice with operator contact, retention and deletion process, review youth privacy requirements, review moderation procedures, then set SOSN_ENABLE_REGISTRATION=yes. New comments, likes and follows are shared; old local comments are not imported. Picks and profile customization remain local. Verify school artwork permissions and sports data before launch.
 6. Local test: set SOSN_ADMIN_USER and SOSN_ADMIN_PASSWORD environment variables, pip install -r requirements.txt, then waitress-serve --listen=127.0.0.1:8765 app:application. Open http://127.0.0.1:8765.
+
+GIF setup: Set SOSN_GIPHY_KEY to your GIPHY web API key. This key is exposed to signed-in browsers for direct provider search. G-rated GIFs are verified server-side before posting. Review provider terms, attribution and privacy before public enablement.

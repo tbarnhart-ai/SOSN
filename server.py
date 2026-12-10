@@ -1,4 +1,4 @@
-import os, json, secrets, hashlib, hmac, time, getpass, sqlite3, threading
+import re, urllib.request, urllib.parse, os, json, secrets, hashlib, hmac, time, getpass, sqlite3, threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from http.cookies import SimpleCookie
@@ -29,7 +29,21 @@ with db() as c:
  c.execute('create index if not exists posts_game on posts(game,id)')
  c.execute('create table if not exists likes (post integer, username text, primary key(post,username))')
  c.execute('create table if not exists follows (username text, target text, primary key(username,target))')
+with db() as c:
+ if 'gif' not in [r[1] for r in c.execute('pragma table_info(posts)')]:c.execute("alter table posts add column gif text not null default ''")
 roles={}
+def verified_gif(gid):
+ if not isinstance(gid,str) or not re.fullmatch(r'[A-Za-z0-9]{1,80}',gid):return ''
+ key=os.environ.get('SOSN_GIPHY_KEY','')
+ if not key:return ''
+ try:
+  url='https://api.giphy.com/v1/gifs/'+gid+'?'+urllib.parse.urlencode({'api_key':key,'rating':'g'})
+  with urllib.request.urlopen(url,timeout=5) as r:d=json.load(r)['data']
+  media=d['images']['fixed_width']['url'];u=urllib.parse.urlsplit(media)
+  if d.get('rating')=='g' and u.scheme=='https' and re.fullmatch(r'media[0-9]*\.giphy\.com',u.netloc):return media
+ except Exception:pass
+ return ''
+
 def public_profile(conn,u,photo=True):
  row=conn.execute("select value from fanstate where username=? and key='publicprofile'",(u,)).fetchone()
  p=json.loads(row[0]) if row else {}
@@ -68,6 +82,7 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   from urllib.parse import urlsplit,parse_qs
   url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=roles.get(t)
+  if url.path=='/api/gifconfig':return self.reply(200,{'key':os.environ.get('SOSN_GIPHY_KEY','')}) if u and u!='admin' else self.reply(403,{})
   if url.path in ('/api/posts','/api/users','/api/profile'):
    if not u:return self.reply(403,{})
    with db() as conn:
@@ -83,9 +98,9 @@ class Handler(BaseHTTPRequestHandler):
      return self.reply(200,{'users':[{'username':r[0],'following':r[0] in following,**public_profile(conn,r[0])} for r in rows]})
     try:game=int(q.get('game',[''])[0]);assert -1<=game<10000
     except (ValueError,AssertionError):return self.reply(400,{})
-    rows=conn.execute('select id,parent,author,body,created from posts where game=? order by id desc limit 500',(game,)).fetchall()
+    rows=conn.execute('select id,parent,author,body,created,gif from posts where game=? order by id desc limit 500',(game,)).fetchall()
     likes=conn.execute('select l.post,count(*),max(l.username=?) from likes l join posts p on p.id=l.post where p.game=? group by l.post',(u,game)).fetchall(); lm={r[0]:r[1:] for r in likes}
-    return self.reply(200,{'posts':[{'key':r[0],'parent':r[1],'name':r[2],**public_profile(conn,r[2]),'text':r[3],'time':time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(r[4])),'likes':lm.get(r[0],(0,0))[0],'liked':bool(lm.get(r[0],(0,0))[1]),'canDelete':u=='admin' or u==r[2]} for r in rows]})
+    return self.reply(200,{'posts':[{'key':r[0],'parent':r[1],'name':r[2],**public_profile(conn,r[2]),'text':r[3],'gif':r[5],'time':time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(r[4])),'likes':lm.get(r[0],(0,0))[0],'liked':bool(lm.get(r[0],(0,0))[1]),'canDelete':u=='admin' or u==r[2]} for r in rows]})
 
   if self.path=='/health':return self.reply(200,{'ok':True})
   if self.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
@@ -160,10 +175,12 @@ class Handler(BaseHTTPRequestHandler):
       return self.reply(200,{})
      if self.path=='/api/post':
       game=v.get('game');parent=v.get('parent');body=v.get('text')
-      if u=='admin' or type(game)!=int or not -1<=game<10000 or not isinstance(body,str) or not 1<=len(body.strip())<=500:return self.reply(400,{})
+      if u=='admin' or type(game)!=int or not -1<=game<10000 or not isinstance(body,str) or not 0<=len(body.strip())<=500:return self.reply(400,{})
       if parent is not None and (type(parent)!=int or not conn.execute('select 1 from posts where id=? and game=? and parent is null',(parent,game)).fetchone()):return self.reply(400,{})
       if conn.execute('select 1 from posts where author=? and created>?',(u,int(now)-3)).fetchone():return self.reply(429,{})
-      conn.execute('insert into posts(game,parent,author,body,created) values (?,?,?,?,?)',(game,parent,u,body.strip(),int(now)))
+      gid=v.get('gif','');gif=verified_gif(gid) if gid else ''
+      if (gid and not gif) or (not body.strip() and not gif):return self.reply(400,{})
+      conn.execute('insert into posts(game,parent,author,body,created,gif) values (?,?,?,?,?,?)',(game,parent,u,body.strip(),int(now),gif))
       return self.reply(200,{})
      key=v.get('id')
      if type(key)!=int:return self.reply(400,{})
