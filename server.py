@@ -234,9 +234,20 @@ class Handler(BaseHTTPRequestHandler):
       if any(not isinstance(x,str) for x in data.values()) or len(data['bio'])>500 or len(data['stats'])>500 or len(data['photo'])>4000000:return self.reply(400,{})
       if data['photo'] and not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+',data['photo']):return self.reply(400,{})
       if len(data['avatar'])>1000000 or (data['avatar'] and not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+',data['avatar'])):return self.reply(400,{})
-      if data['instagram'] and not re.fullmatch(r'[A-Za-z0-9_.]{1,30}',data['instagram']):return self.reply(400,{})
-      if data['tiktok'] and not re.fullmatch(r'[A-Za-z0-9_.]{1,24}',data['tiktok']):return self.reply(400,{})
-      if (data['instagram'] or data['tiktok']) and v.get('consent') is not True:return self.reply(400,{})
+      for platform,limit in (('instagram',30),('tiktok',24)):
+       raw=data[platform].strip()
+       if raw and ('/' in raw or ':' in raw):
+        try:
+         url=urllib.parse.urlsplit(raw if '://' in raw else 'https://'+raw)
+         if url.scheme not in ('http','https') or url.netloc.lower() not in (platform+'.com','www.'+platform+'.com'):raise ValueError()
+         parts=url.path.strip('/').split('/')
+         if len(parts)!=1 or (platform=='tiktok' and not parts[0].startswith('@')):raise ValueError()
+         raw=parts[0]
+        except ValueError:return self.reply(400,{'error':'Enter a '+platform+' profile URL or username, not a post or video link.'})
+       raw=raw.removeprefix('@')
+       if raw and not re.fullmatch(r'[A-Za-z0-9_.]{1,'+str(limit)+'}',raw):return self.reply(400,{'error':'Invalid '+platform+' username.'})
+       data[platform]=raw
+      if (data['instagram'] or data['tiktok']) and v.get('consent') is not True:return self.reply(400,{'error':'Confirm permission and guardian consent where required before submitting social links.'})
       conn.execute('insert or replace into review98 values (?,?)',(player,json.dumps(data)))
      else:
       if u!='admin':return self.reply(403,{})
