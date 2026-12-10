@@ -24,6 +24,11 @@ with db() as c:
  c.execute('create table if not exists fans (username text primary key, salt text, digest text)')
  c.execute('create table if not exists visits (day text, page text, count integer, primary key(day,page))')
  c.execute('create table if not exists fanstate (username text, key text, value text, primary key(username,key))')
+with db() as c:
+ c.execute('create table if not exists posts (id integer primary key autoincrement, game integer, parent integer, author text, body text, created integer)')
+ c.execute('create index if not exists posts_game on posts(game,id)')
+ c.execute('create table if not exists likes (post integer, username text, primary key(post,username))')
+ c.execute('create table if not exists follows (username text, target text, primary key(username,target))')
 roles={}
 def state():
  with db() as c:return {k:json.loads(v) for k,v in c.execute('select key,value from state')}
@@ -44,6 +49,23 @@ class Handler(BaseHTTPRequestHandler):
   if cookie:self.send_header('Set-Cookie',cookie)
   self.end_headers();self.wfile.write(b)
  def do_GET(self):
+  from urllib.parse import urlsplit,parse_qs
+  url=urlsplit(self.path); q=parse_qs(url.query); t,_=self.session(); u=roles.get(t)
+  if url.path in ('/api/posts','/api/users'):
+   if not u:return self.reply(403,{})
+   with db() as conn:
+    if url.path=='/api/users':
+     term=q.get('q',[''])[0].lower()
+     if not __import__('re').fullmatch('[a-z0-9_]{2,30}',term):return self.reply(400,{})
+     rows=conn.execute('select username from fans where instr(username,?)=1 order by username limit 30',(term,)).fetchall()
+     following={r[0] for r in conn.execute('select target from follows where username=?',(u,))}
+     return self.reply(200,{'users':[{'username':r[0],'following':r[0] in following} for r in rows]})
+    try:game=int(q.get('game',[''])[0]);assert 0<=game<10000
+    except (ValueError,AssertionError):return self.reply(400,{})
+    rows=conn.execute('select id,parent,author,body,created from posts where game=? order by id desc limit 500',(game,)).fetchall()
+    likes=conn.execute('select l.post,count(*),max(l.username=?) from likes l join posts p on p.id=l.post where p.game=? group by l.post',(u,game)).fetchall(); lm={r[0]:r[1:] for r in likes}
+    return self.reply(200,{'posts':[{'key':r[0],'parent':r[1],'name':r[2],'text':r[3],'time':time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(r[4])),'likes':lm.get(r[0],(0,0))[0],'liked':bool(lm.get(r[0],(0,0))[1]),'canDelete':u=='admin' or u==r[2]} for r in rows]})
+
   if self.path=='/health':return self.reply(200,{'ok':True})
   if self.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
   if self.path=='/':return self.reply(200,(ROOT/'index.html').read_bytes(),html=True)
@@ -90,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
     with db() as conn:
      row=conn.execute('select salt,digest from fans where username=?',(u,)).fetchone()
      if self.path.endswith('register'):
-      if PRODUCTION and os.environ.get('SOSN_ENABLE_REGISTRATION')!='yes':return self.reply(403,{})
+      if PRODUCTION and os.environ.get('SOSN_ENABLE_REGISTRATION')!='yes':return self.reply(403,{'error':'Fan registration is closed. The operator must enable SOSN_ENABLE_REGISTRATION after privacy review.'})
       if v.get('ageConfirmed') is not True:return self.reply(400,{})
       if row:return self.reply(409,{})
       salt=secrets.token_hex(16);conn.execute('insert into fans values (?,?,?)',(u,salt,digest(p,salt)))
@@ -105,6 +127,36 @@ class Handler(BaseHTTPRequestHandler):
     attempts.pop(ip,None);sessions.pop(t,None);t=secrets.token_urlsafe(32);c=secrets.token_urlsafe(32);sessions[t]=(c,now+3600*8);roles[t]='admin';return self.reply(200,{'admin':True,'csrf':c},f'sosn_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
    if not t or not hmac.compare_digest(c,self.headers.get('X-CSRF-Token','')):return self.reply(403,{})
    if self.path=='/api/logout':sessions.pop(t,None);roles.pop(t,None);return self.reply(200,{},'sosn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+   if self.path in ('/api/post','/api/deletepost','/api/likepost','/api/follow'):
+    u=roles.get(t)
+    if not u:return self.reply(403,{})
+    with db() as conn:
+     if self.path=='/api/follow':
+      target=v.get('username')
+      if u=='admin' or not isinstance(target,str) or target==u or not conn.execute('select 1 from fans where username=?',(target,)).fetchone():return self.reply(400,{})
+      if conn.execute('select 1 from follows where username=? and target=?',(u,target)).fetchone():conn.execute('delete from follows where username=? and target=?',(u,target))
+      else:conn.execute('insert into follows values (?,?)',(u,target))
+      return self.reply(200,{})
+     if self.path=='/api/post':
+      game=v.get('game');parent=v.get('parent');body=v.get('text')
+      if u=='admin' or type(game)!=int or not 0<=game<10000 or not isinstance(body,str) or not 1<=len(body.strip())<=500:return self.reply(400,{})
+      if parent is not None and (type(parent)!=int or not conn.execute('select 1 from posts where id=? and game=? and parent is null',(parent,game)).fetchone()):return self.reply(400,{})
+      if conn.execute('select 1 from posts where author=? and created>?',(u,int(now)-3)).fetchone():return self.reply(429,{})
+      conn.execute('insert into posts(game,parent,author,body,created) values (?,?,?,?,?)',(game,parent,u,body.strip(),int(now)))
+      return self.reply(200,{})
+     key=v.get('id')
+     if type(key)!=int:return self.reply(400,{})
+     row=conn.execute('select author from posts where id=?',(key,)).fetchone()
+     if not row:return self.reply(404,{})
+     if self.path=='/api/deletepost':
+      if u!='admin' and u!=row[0]:return self.reply(403,{})
+      # Preserve other authors' replies when a parent is removed.
+      conn.execute('update posts set parent=null where parent=?',(key,));conn.execute('delete from likes where post=?',(key,));conn.execute('delete from posts where id=?',(key,))
+     else:
+      if u=='admin':return self.reply(403,{})
+      if conn.execute('select 1 from likes where post=? and username=?',(key,u)).fetchone():conn.execute('delete from likes where post=? and username=?',(key,u))
+      else:conn.execute('insert into likes values (?,?)',(key,u))
+     return self.reply(200,{})
    if self.path=='/api/fansave':
     u=roles.get(t);k=v.get('key');x=v.get('value')
     if not u or u=='admin' or k!='favorites' or not isinstance(x,list) or len(x)>10 or any(type(i)!=int or not 0<=i<10 for i in x):return self.reply(400,{})
