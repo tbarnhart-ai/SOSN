@@ -1,0 +1,121 @@
+import os, json, secrets, hashlib, hmac, time, getpass, sqlite3, threading
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+from http.cookies import SimpleCookie
+ROOT=Path(__file__).resolve().parent
+PUBLIC_ORIGIN=os.environ.get('SOSN_ORIGIN','http://127.0.0.1:8765').rstrip('/')
+PRODUCTION=PUBLIC_ORIGIN.startswith('https://')
+DB=Path(os.environ.get('SOSN_DB',str(ROOT/'private.sqlite3')))
+DB.parent.mkdir(parents=True,exist_ok=True)
+if os.environ.get('RAILWAY_ENVIRONMENT') and (not PRODUCTION or not os.environ.get('SOSN_DB')): raise RuntimeError('Set HTTPS SOSN_ORIGIN and persistent SOSN_DB')
+lock=threading.RLock(); sessions={}; attempts={}
+def db(): return sqlite3.connect(DB)
+with db() as c:
+ c.execute('create table if not exists account (username text primary key, salt text, digest text)');c.execute('create table if not exists state (key text primary key, value text)')
+def digest(p,s): return hashlib.scrypt(p.encode(),salt=bytes.fromhex(s),n=16384,r=8,p=1).hex()
+with db() as c: account=c.execute('select username,salt,digest from account').fetchone()
+if not account:
+ u=os.environ.get('SOSN_ADMIN_USER','').strip();p=os.environ.get('SOSN_ADMIN_PASSWORD','')
+ if not u or not p: raise RuntimeError('Set SOSN_ADMIN_USER and SOSN_ADMIN_PASSWORD before first startup')
+ if not u or len(u)>80 or not 16<=len(p)<=128: raise SystemExit('Invalid username or password confirmation.')
+ salt=secrets.token_hex(16);account=(u,salt,digest(p,salt));del p
+ with db() as c:c.execute('insert into account values (?,?,?)',account)
+with db() as c:
+ c.execute('create table if not exists fans (username text primary key, salt text, digest text)')
+ c.execute('create table if not exists visits (day text, page text, count integer, primary key(day,page))')
+ c.execute('create table if not exists fanstate (username text, key text, value text, primary key(username,key))')
+roles={}
+def state():
+ with db() as c:return {k:json.loads(v) for k,v in c.execute('select key,value from state')}
+def valid(k,v):
+ if k=='scores37':return isinstance(v,dict) and len(v)<=500 and all(isinstance(a,str) and len(a)<=250 and isinstance(b,list) and len(b)==2 and all(type(n)==int and 0<=n<=300 for n in b) and b[0]!=b[1] for a,b in v.items())
+ if k=='playerRanks37':return isinstance(v,list) and len(v)==10 and all(isinstance(x,str) and __import__('re').fullmatch(r'[0-9]:[0-9]{1,2}',x) for x in v) and len(set(v))==10
+ if k=='editorial32':return isinstance(v,dict) and set(v)=={'stats','playerNote','ranks','week','player','game','note'} and isinstance(v['ranks'],list) and all(type(x)==int for x in v['ranks']) and sorted(v['ranks'])==list(range(10)) and all(isinstance(v[x],str) and len(v[x])<=2000 for x in ('playerNote','week','player','game','note')) and isinstance(v['stats'],dict) and all(k in ('pts','reb','ast','stl','blk','fg','three','ft','gp') and type(n) in (int,float) and 0<=n<=1000 for k,n in v['stats'].items())
+ return False
+class Handler(BaseHTTPRequestHandler):
+ def session(self):
+  try:
+   c=SimpleCookie(self.headers.get('Cookie',''));t=c['sosn_session'].value;v=sessions.get(t)
+   if v and v[1]>time.time():return t,v[0]
+  except (KeyError,ValueError):pass
+  return '', ''
+ def reply(self,status,data,cookie=None,html=False):
+  b=data if html else json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','text/html; charset=utf-8' if html else 'application/json');self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Length',str(len(b)))
+  if cookie:self.send_header('Set-Cookie',cookie)
+  self.end_headers();self.wfile.write(b)
+ def do_GET(self):
+  if self.path=='/health':return self.reply(200,{'ok':True})
+  if self.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
+  if self.path=='/':return self.reply(200,(ROOT/'index.html').read_bytes(),html=True)
+  if self.path=='/api/state':
+   t,c=self.session();return self.reply(200,{'state':state(),'admin':roles.get(t)=='admin','fan':roles.get(t) if roles.get(t) not in (None,'admin') else '', 'csrf':c})
+  if self.path=='/api/analytics':
+   t,c=self.session()
+   if roles.get(t)!='admin':return self.reply(403,{})
+   with db() as conn: rows=conn.execute('select day,page,count from visits order by day desc,count desc limit 500').fetchall(); total=conn.execute('select coalesce(sum(count),0) from visits').fetchone()[0]; fans=conn.execute('select count(*) from fans').fetchone()[0]
+   return self.reply(200,{'rows':rows,'total':total,'fans':fans})
+  if self.path=='/api/fanstate':
+   t,c=self.session();u=roles.get(t)
+   if not u or u=='admin':return self.reply(403,{})
+   with db() as conn: data={k:json.loads(v) for k,v in conn.execute('select key,value from fanstate where username=?',(u,))}
+   return self.reply(200,data)
+  self.reply(404,{})
+ def do_POST(self):
+  if self.headers.get('Origin')!=PUBLIC_ORIGIN or self.headers.get('Content-Type')!='application/json':return self.reply(403,{})
+  try:
+   n=int(self.headers.get('Content-Length','0'));
+   if not 0<n<=100000: return self.reply(413,{})
+   v=json.loads(self.rfile.read(n));
+   if not isinstance(v,dict): return self.reply(400,{})
+  except Exception:return self.reply(400,{})
+  with lock:
+   now=time.time()
+   for token,entry in list(sessions.items()):
+    if entry[1]<=now: sessions.pop(token,None);roles.pop(token,None)
+   for key,values in list(attempts.items()):
+    if not values or values[-1]<now-300: attempts.pop(key,None)
+   t,c=self.session()
+   if self.path=='/api/visit':
+    page=v.get('page'); allowed=['Home','Conference Standings','Overall Standings','Admin’s Picks','Fan Picks','Scoring Leaders','Player Rankings','Teams','Game Center','My Teams','My Profile','Random Team','Weekly Spotlight','Fan Community','Season Simulator','Admin Studio','Settings','Fan Account','Analytics','Sponsors']
+    if page not in allowed:return self.reply(400,{})
+    with db() as conn:conn.execute('insert into visits values (date("now"),?,1) on conflict(day,page) do update set count=count+1',(page,))
+    return self.reply(200,{})
+   if self.path in ('/api/fanregister','/api/fanlogin'):
+    ip='fan:'+self.client_address[0];now=time.time();a=[x for x in attempts.get(ip,[]) if now-x<300];attempts[ip]=a
+    if len(a)>=8:return self.reply(429,{})
+    a.append(now);u=v.get('username');p=v.get('password')
+    if not isinstance(u,str) or not __import__('re').fullmatch('[a-zA-Z0-9_]{3,30}',u) or not isinstance(p,str) or not 12<=len(p)<=128:return self.reply(400,{})
+    u=u.lower()
+    if u in ('admin',account[0].lower()):return self.reply(400,{})
+    with db() as conn:
+     row=conn.execute('select salt,digest from fans where username=?',(u,)).fetchone()
+     if self.path.endswith('register'):
+      if PRODUCTION and os.environ.get('SOSN_ENABLE_REGISTRATION')!='yes':return self.reply(403,{})
+      if v.get('ageConfirmed') is not True:return self.reply(400,{})
+      if row:return self.reply(409,{})
+      salt=secrets.token_hex(16);conn.execute('insert into fans values (?,?,?)',(u,salt,digest(p,salt)))
+     elif not row or not hmac.compare_digest(digest(p,row[0]),row[1]):return self.reply(401,{})
+    sessions.pop(t,None);roles.pop(t,None);t=secrets.token_urlsafe(32);c=secrets.token_urlsafe(32);sessions[t]=(c,now+28800);roles[t]=u
+    return self.reply(200,{'fan':u,'csrf':c},f'sosn_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
+   if self.path=='/api/login':
+    ip=self.client_address[0];now=time.time();a=[x for x in attempts.get(ip,[]) if now-x<300];attempts[ip]=a
+    if len(a)>=5:return self.reply(429,{})
+    a.append(now);p=v.get('password');u=v.get('username')
+    if not isinstance(p,str) or len(p)>1024 or u!=account[0] or not hmac.compare_digest(digest(p,account[1]),account[2]):return self.reply(401,{})
+    attempts.pop(ip,None);sessions.pop(t,None);t=secrets.token_urlsafe(32);c=secrets.token_urlsafe(32);sessions[t]=(c,now+3600*8);roles[t]='admin';return self.reply(200,{'admin':True,'csrf':c},f'sosn_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
+   if not t or not hmac.compare_digest(c,self.headers.get('X-CSRF-Token','')):return self.reply(403,{})
+   if self.path=='/api/logout':sessions.pop(t,None);roles.pop(t,None);return self.reply(200,{},'sosn_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+   if self.path=='/api/fansave':
+    u=roles.get(t);k=v.get('key');x=v.get('value')
+    if not u or u=='admin' or k!='favorites' or not isinstance(x,list) or len(x)>10 or any(type(i)!=int or not 0<=i<10 for i in x):return self.reply(400,{})
+    with db() as conn:conn.execute('insert or replace into fanstate values (?,?,?)',(u,k,json.dumps(x)))
+    return self.reply(200,{})
+   if self.path=='/api/publish':
+    if roles.get(t)!='admin':return self.reply(403,{})
+    k=v.get('key');x=v.get('value')
+    if not valid(k,x):return self.reply(400,{})
+    with db() as conn:conn.execute('insert or replace into state values (?,?)',(k,json.dumps(x)))
+    return self.reply(200,{'state':state()})
+   self.reply(404,{})
+if __name__=='__main__':
+ print('SOSN running at http://127.0.0.1:8765 — keep this terminal open.');ThreadingHTTPServer(('127.0.0.1',8765),Handler).serve_forever()

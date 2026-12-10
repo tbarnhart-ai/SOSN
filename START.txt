@@ -1,0 +1,7 @@
+SOSN V60 — deployment candidate
+1. With a parent/guardian, create hosting and GitHub accounts if required. Upload these files to a private repository (never upload a database or passwords).
+2. Deploy the repository as a Railway service using the included Dockerfile. Generate a public HTTPS domain. Attach a persistent volume at /data and ensure the application user can write to it.
+3. Set SOSN_ORIGIN to the exact HTTPS origin (no path), SOSN_DB=/data/private.sqlite3, SOSN_ADMIN_USER to your chosen username and SOSN_ADMIN_PASSWORD to a unique 16+ character password. Redeploy. Remove the bootstrap password variable after successful initialization. Keep one replica; sessions are in memory and reset on restart.
+4. Open the domain, test Admin Studio, publish a test update, restart and verify it persists. Test iPhone Safari and desktop. Configure provider rate limiting, backups and monitoring before sharing widely. Do not use the built-in development server publicly.
+5. Registration is disabled on HTTPS by default. Complete the privacy notice with operator contact, retention and deletion process, review youth privacy requirements, implement moderation before shared discussions, then set SOSN_ENABLE_REGISTRATION=yes. Existing fan comments/picks are local only. Verify school artwork permissions and sports data before launch.
+6. Local test: set SOSN_ADMIN_USER and SOSN_ADMIN_PASSWORD environment variables, pip install -r requirements.txt, then waitress-serve --listen=127.0.0.1:8765 app:application. Open http://127.0.0.1:8765.
