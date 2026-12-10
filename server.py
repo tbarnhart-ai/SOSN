@@ -189,7 +189,10 @@ class Handler(BaseHTTPRequestHandler):
    with db() as conn:return self.reply(200,{'messages':conn.execute('select id,created,topic,message from contact112 order by id desc limit 200').fetchall()})
   if self.path=='/health':return self.reply(200,{'ok':True})
   if url.path=='/privacy':return self.reply(200,(ROOT/'privacy.html').read_bytes(),html=True)
-  if url.path=='/':return self.reply(200,(ROOT/'index.html').read_bytes(),html=True)
+  if url.path=='/':
+   ga=os.environ.get('SOSN_GA_ID','').strip()
+   if not re.fullmatch(r'G-[A-Z0-9]{4,20}',ga):ga=''
+   return self.reply(200,(ROOT/'index.html').read_bytes().replace(b'__SOSN_GA114__',ga.encode()),html=True)
   if self.path=='/api/state':
    t,c=self.session();return self.reply(200,{'state':state(),'admin':role(t)=='admin','fan':role(t) if role(t) not in (None,'admin') else '', 'csrf':c})
   if self.path=='/api/analytics':
